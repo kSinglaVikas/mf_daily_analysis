@@ -1,4 +1,5 @@
 from __future__ import annotations
+import argparse
 import sys
 from typing import Optional
 from datetime import datetime, timedelta
@@ -95,19 +96,33 @@ def _process_date_range(start_date: datetime, yesterday: datetime, verbose: bool
     return total_results
 
 
-def run_once(verbose: bool = True) -> Optional[dict]:
+def run_once(verbose: bool = True, delete_last_2_days: bool = False) -> Optional[dict]:
     """Run the job from latest date in DB until yesterday"""
     cfg = Config.from_env()
     db = DB(cfg)
     
     latest_date = db.get_latest_date_from_daily_movement()
     yesterday = datetime.now() - timedelta(days=1)
+    cleanup_start = None
+
+    if delete_last_2_days and latest_date is not None:
+        latest_day = latest_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        cleanup_start = latest_day - timedelta(days=1)
+        cleanup_end = latest_day + timedelta(days=1)
+        deleted_count = db.delete_daily_movement_range(cleanup_start, cleanup_end)
+        print(
+            f"Deleted {deleted_count} daily_movement entries from "
+            f"{cleanup_start:%Y-%m-%d} through {latest_day:%Y-%m-%d}."
+        )
+        latest_date = db.get_latest_date_from_daily_movement()
     
     if verbose:
         print(f"Today: {datetime.now().strftime('%Y-%m-%d')}")
         print(f"Yesterday: {yesterday.strftime('%Y-%m-%d')}")
     
     start_date = _determine_start_date(latest_date, yesterday, verbose)
+    if cleanup_start is not None:
+        start_date = min(start_date, cleanup_start)
     
     if start_date > yesterday:
         if verbose:
@@ -129,8 +144,15 @@ def run_once(verbose: bool = True) -> Optional[dict]:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Fetch AMFI NAV data and update summaries.")
+    parser.add_argument(
+        "--delete-last-2-days",
+        action="store_true",
+        help="Delete the latest stored day and preceding calendar day before reprocessing.",
+    )
+    args = parser.parse_args()
     try:
-        res = run_once(verbose=False)
+        res = run_once(verbose=False, delete_last_2_days=args.delete_last_2_days)
         if res:
             print(res)
     except Exception as e:

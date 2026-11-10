@@ -44,6 +44,16 @@ How to execute jobs
   uv run python -m amfi_job.report_table
   ```
 
+- To delete and reload the last two calendar days ending on the latest stored date,
+  then continue the normal job and report:
+  ```bash
+  bash run.sh --delete-last-2-days
+  ```
+  This deletes matching records from `daily_movement` before fetching replacements.
+  The job reprocesses the deleted range through yesterday and regenerates the weekly
+  summary. With an empty collection, it follows the normal run starting yesterday.
+  The flag is also supported by `uv run python -m amfi_job.job --delete-last-2-days`.
+
 
 Environment variables
 - MONGODB_URI: mongodb connection string (mongodb+srv:// or mongodb://)

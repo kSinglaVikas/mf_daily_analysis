@@ -30,6 +30,13 @@ class DB:
             return result["Date"]
         return None
 
+    def delete_daily_movement_range(self, start_date: datetime, end_date: datetime) -> int:
+        """Delete daily entries in a half-open date range."""
+        result = self.db_mutual["daily_movement"].delete_many(
+            {"Date": {"$gte": start_date, "$lt": end_date}}
+        )
+        return result.deleted_count
+
     def bulk_upsert_daily_movement(self, docs: Iterable[Dict[str, Any]]):
         coll = self.db_mutual["daily_movement"]
         ops = []
