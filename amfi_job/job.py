@@ -32,7 +32,13 @@ def run_once_for_date(date_str: str, verbose: bool = True) -> Optional[dict]:
 
     if verbose:
         print(f"Merging {len(nav_df)} nav rows with {len(active)} active schemes...")
-    merged_df = merge_nav_with_active(nav_df, active)
+    merged_df = merge_nav_with_active(nav_df, active) if active and not nav_df.empty else None
+    if merged_df is None or merged_df.empty:
+        print(
+            f"No matching NAV rows for {date_str} "
+            f"({len(nav_df)} NAV rows, {len(active)} active schemes)."
+        )
+        return None
 
     docs = to_daily_movement_docs(merged_df)
 
@@ -126,16 +132,19 @@ def run_once(verbose: bool = True, delete_last_2_days: bool = False) -> Optional
     
     if start_date > yesterday:
         if verbose:
-            print("Database is already up to date. No processing needed.")
-        return {"message": "Database is up to date"}
-    
-    total_results = _process_date_range(start_date, yesterday, verbose)
+            print("Daily movement is already up to date.")
+        total_results = []
+    else:
+        total_results = _process_date_range(start_date, yesterday, verbose)
     
     if verbose:
         print("\n--- Generating weekly summary ---")
     db.generate_weekly_summary()
     if verbose:
         print("Weekly summary generated successfully")
+
+    if start_date > yesterday:
+        return {"message": "Database is up to date"}
     
     return {
         "processed_dates": len(total_results),

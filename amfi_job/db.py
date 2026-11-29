@@ -56,13 +56,17 @@ class DB:
     def generate_weekly_summary(self):
         """Generate weekly NAV summary for current week"""
         coll = self.db_mutual["daily_movement"]
+        summary = self.db_reporting["weekly_nav_summary"]
+        merge_fields = ["Year", "WeekOfYear", "SchemeCode"]
+        summary.create_index(merge_fields, unique=True)
+        now = datetime.now()
         pipeline = [
             {
                 "$match": {
                     "$expr": {
                         "$and": [
-                            {"$eq": [{"$isoWeekYear": "$Date"}, {"$isoWeekYear": datetime.now()}]},
-                            {"$eq": [{"$isoWeek": "$Date"}, {"$isoWeek": datetime.now()}]}
+                            {"$eq": [{"$isoWeekYear": "$Date"}, {"$isoWeekYear": now}]},
+                            {"$eq": [{"$isoWeek": "$Date"}, {"$isoWeek": now}]}
                         ]
                     }
                 }
@@ -72,8 +76,7 @@ class DB:
                     "_id": {
                         "year": "$Year",
                         "week": "$Week of Year",
-                        "schemeCode": "$Scheme Code",
-                        "schemeName": "$Scheme Name"
+                        "schemeCode": "$Scheme Code"
                     },
                     "openDate": {"$min": "$Date"},
                     "closeDate": {"$max": "$Date"},
@@ -109,7 +112,7 @@ class DB:
                     "Year": "$_id.year",
                     "WeekOfYear": "$_id.week",
                     "SchemeCode": "$_id.schemeCode",
-                    "SchemeName": "$_id.schemeName",
+                    "SchemeName": "$closeDoc.Scheme Name",
                     "Open": "$openDoc.nav",
                     "High": "$high",
                     "Low": "$low",
@@ -120,10 +123,10 @@ class DB:
             {
                 "$merge": {
                     "into": {
-                        "db": "reporting",
-                        "coll": "weekly_nav_summary"
+                        "db": summary.database.name,
+                        "coll": summary.name
                     },
-                    "on": ["Year", "WeekOfYear", "SchemeCode"],
+                    "on": merge_fields,
                     "whenMatched": "replace",
                     "whenNotMatched": "insert"
                 }

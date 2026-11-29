@@ -59,6 +59,12 @@ class CleanupTests(unittest.TestCase):
             datetime(2026, 11, 9), datetime(2026, 11, 9, 12), False
         )
 
+    def test_up_to_date_daily_data_still_retries_weekly_summary(self):
+        self.db.get_latest_date_from_daily_movement.return_value = datetime(2026, 11, 9)
+        job.run_once(verbose=False)
+        self.process.assert_not_called()
+        self.db.generate_weekly_summary.assert_called_once_with()
+
     def test_deletion_failure_stops_processing(self):
         self.db.get_latest_date_from_daily_movement.return_value = datetime(2026, 11, 9)
         self.db.delete_daily_movement_range.side_effect = RuntimeError("delete failed")
@@ -79,6 +85,33 @@ class CleanupTests(unittest.TestCase):
         collection.return_value.delete_many.assert_called_once_with(
             {"Date": {"$gte": start_date, "$lt": end_date}}
         )
+
+
+class WeeklySummaryTests(unittest.TestCase):
+    def test_unique_index_matches_merge_keys_and_target(self):
+        database = DB.__new__(DB)
+        source = Mock()
+        source.aggregate.return_value = []
+        target = Mock()
+        target.name = "weekly_nav_summary"
+        target.database.name = "custom_reporting"
+        database.db_mutual = {"daily_movement": source}
+        database.db_reporting = {"weekly_nav_summary": target}
+        operations = Mock()
+        operations.attach_mock(target.create_index, "create_index")
+        operations.attach_mock(source.aggregate, "aggregate")
+
+        database.generate_weekly_summary()
+
+        keys = ["Year", "WeekOfYear", "SchemeCode"]
+        target.create_index.assert_called_once_with(keys, unique=True)
+        self.assertEqual([call[0] for call in operations.mock_calls], ["create_index", "aggregate"])
+        pipeline = source.aggregate.call_args.args[0]
+        merge = pipeline[-1]["$merge"]
+        self.assertEqual(merge["on"], keys)
+        self.assertEqual(merge["into"], {"db": "custom_reporting", "coll": "weekly_nav_summary"})
+        self.assertEqual(list(pipeline[1]["$group"]["_id"].values()),
+                         ["$Year", "$Week of Year", "$Scheme Code"])
 
 
 if __name__ == "__main__":
