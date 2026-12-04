@@ -9,7 +9,7 @@ def _prepare_dataframes(nav_df: pd.DataFrame, active_schemes: List[Dict[str, Any
     nav_df_copy = nav_df.copy()
     nav_df_copy["scheme_code"] = pd.to_numeric(nav_df_copy["scheme_code"], errors="coerce").astype('Int64')
     act_df["categoryCode"] = pd.to_numeric(act_df["categoryCode"], errors="coerce").astype('Int64')
-    return nav_df_copy, act_df
+    return nav_df_copy, act_df.dropna(subset=["categoryCode"])
 
 
 def _safe_float_conversion(val, row, col):

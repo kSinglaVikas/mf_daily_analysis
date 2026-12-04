@@ -37,6 +37,29 @@ class DB:
         )
         return result.deleted_count
 
+    def get_pending_nav_dates(self, through_date: str) -> list[str]:
+        collection = self.db_mutual["pending_nav_dates"]
+        return [doc["_id"] for doc in collection.find({"_id": {"$lte": through_date}}).sort("_id", 1)]
+
+    def mark_nav_date_pending(self, date_str: str) -> None:
+        self.db_mutual["pending_nav_dates"].update_one(
+            {"_id": date_str}, {"$setOnInsert": {"_id": date_str}}, upsert=True
+        )
+
+    def clear_pending_nav_date(self, date_str: str) -> None:
+        self.db_mutual["pending_nav_dates"].delete_one({"_id": date_str})
+
+    def update_missing_nav_scheme_codes(self, date_str: str, scheme_codes: list[int]) -> None:
+        self.db_mutual["pending_nav_dates"].update_one(
+            {"_id": date_str}, {"$set": {"missing_scheme_codes": scheme_codes}}
+        )
+
+    def get_stored_nav_scheme_codes(self, date: datetime) -> set[int]:
+        codes = self.db_mutual["daily_movement"].distinct(
+            "Scheme Code", {"Date": date, "nav": {"$type": "number"}}
+        )
+        return {int(code) for code in codes}
+
     def bulk_upsert_daily_movement(self, docs: Iterable[Dict[str, Any]]):
         coll = self.db_mutual["daily_movement"]
         ops = []

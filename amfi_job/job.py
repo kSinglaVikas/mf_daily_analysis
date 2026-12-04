@@ -3,8 +3,9 @@ import argparse
 import sys
 from typing import Optional
 from datetime import datetime, timedelta
+import pandas as pd
 
-from .config import Config
+from .config import Config, convert_date_format
 from .amfi_fetch import fetch_nav_text, DataNotAvailableError
 from .amfi_parse import parse_nav_text, minimal_nav
 from .db import DB
@@ -29,22 +30,47 @@ def run_once_for_date(date_str: str, verbose: bool = True) -> Optional[dict]:
         print("Loading active schemes from MongoDB...")
     db = DB(cfg)
     active = db.get_active_schemes()
+    if not active:
+        return None
+
+    active_codes = set(pd.to_numeric(
+        pd.Series([scheme["categoryCode"] for scheme in active]), errors="coerce"
+    ).astype("Int64").dropna())
+    if not active_codes:
+        return None
+
+    date = datetime.strptime(convert_date_format(date_str), "%d-%b-%Y")
+    date_str = date.strftime("%Y-%m-%d")
+    db.mark_nav_date_pending(date_str)
+    nav_df = nav_df.loc[
+        nav_df["nav_date"].eq(date)
+        & nav_df["nav_amt"].notna()
+        & ~nav_df["nav_amt"].isin([float("inf"), float("-inf")])
+    ]
 
     if verbose:
         print(f"Merging {len(nav_df)} nav rows with {len(active)} active schemes...")
-    merged_df = merge_nav_with_active(nav_df, active) if active and not nav_df.empty else None
-    if merged_df is None or merged_df.empty:
-        print(
-            f"No matching NAV rows for {date_str} "
-            f"({len(nav_df)} NAV rows, {len(active)} active schemes)."
-        )
-        return None
+    docs = []
+    if not nav_df.empty:
+        merged_df = merge_nav_with_active(nav_df, active)
+        if not merged_df.empty:
+            docs = to_daily_movement_docs(merged_df)
 
-    docs = to_daily_movement_docs(merged_df)
+    result = None
+    if docs:
+        if verbose:
+            print(f"Upserting {len(docs)} documents into mutualFunds.daily_movement...")
+        result = db.bulk_upsert_daily_movement(docs)
 
-    if verbose:
-        print(f"Upserting {len(docs)} documents into mutualFunds.daily_movement...")
-    result = db.bulk_upsert_daily_movement(docs)
+    missing_codes = active_codes - {doc["Scheme Code"] for doc in docs}
+    if missing_codes:
+        missing_codes -= db.get_stored_nav_scheme_codes(date)
+    if missing_codes:
+        missing_scheme_codes = sorted(map(int, missing_codes))
+        db.update_missing_nav_scheme_codes(date_str, missing_scheme_codes)
+        print(f"{date_str}: NAVs missing for schemes {missing_scheme_codes}. Will retry this date.")
+    else:
+        db.clear_pending_nav_date(date_str)
 
     if verbose:
         print(f"Done processing date: {date_str}")
@@ -58,7 +84,7 @@ def _determine_start_date(latest_date: Optional[datetime], yesterday: datetime, 
             print("No existing data found in database. Starting from yesterday.")
         return yesterday
     
-    start_date = latest_date + timedelta(days=1)
+    start_date = latest_date.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     if verbose:
         print(f"Latest date in database: {latest_date.strftime('%Y-%m-%d')}")
         print(f"Starting from: {start_date.strftime('%Y-%m-%d')}")
@@ -130,12 +156,21 @@ def run_once(verbose: bool = True, delete_last_2_days: bool = False) -> Optional
     if cleanup_start is not None:
         start_date = min(start_date, cleanup_start)
     
-    if start_date > yesterday:
+    retry_dates = [
+        date_str for date_str in db.get_pending_nav_dates(yesterday.strftime("%Y-%m-%d"))
+        if date_str < start_date.strftime("%Y-%m-%d")
+    ]
+    total_results = []
+    for date_str in retry_dates:
+        result = _process_single_date(date_str, verbose)
+        if result:
+            total_results.append(result)
+
+    if start_date > yesterday and not retry_dates:
         if verbose:
             print("Daily movement is already up to date.")
-        total_results = []
-    else:
-        total_results = _process_date_range(start_date, yesterday, verbose)
+    if start_date <= yesterday:
+        total_results.extend(_process_date_range(start_date, yesterday, verbose))
     
     if verbose:
         print("\n--- Generating weekly summary ---")
@@ -143,7 +178,7 @@ def run_once(verbose: bool = True, delete_last_2_days: bool = False) -> Optional
     if verbose:
         print("Weekly summary generated successfully")
 
-    if start_date > yesterday:
+    if start_date > yesterday and not retry_dates:
         return {"message": "Database is up to date"}
     
     return {
