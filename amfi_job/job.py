@@ -41,7 +41,9 @@ def run_once_for_date(date_str: str, verbose: bool = True) -> Optional[dict]:
 
     date = datetime.strptime(convert_date_format(date_str), "%d-%b-%Y")
     date_str = date.strftime("%Y-%m-%d")
-    db.mark_nav_date_pending(date_str)
+    is_weekday = date.weekday() < 5
+    if is_weekday:
+        db.mark_nav_date_pending(date_str)
     nav_df = nav_df.loc[
         nav_df["nav_date"].eq(date)
         & nav_df["nav_amt"].notna()
@@ -62,15 +64,16 @@ def run_once_for_date(date_str: str, verbose: bool = True) -> Optional[dict]:
             print(f"Upserting {len(docs)} documents into mutualFunds.daily_movement...")
         result = db.bulk_upsert_daily_movement(docs)
 
-    missing_codes = active_codes - {doc["Scheme Code"] for doc in docs}
-    if missing_codes:
-        missing_codes -= db.get_stored_nav_scheme_codes(date)
-    if missing_codes:
-        missing_scheme_codes = sorted(map(int, missing_codes))
-        db.update_missing_nav_scheme_codes(date_str, missing_scheme_codes)
-        print(f"{date_str}: NAVs missing for schemes {missing_scheme_codes}. Will retry this date.")
-    else:
-        db.clear_pending_nav_date(date_str)
+    if is_weekday:
+        missing_codes = active_codes - {doc["Scheme Code"] for doc in docs}
+        if missing_codes:
+            missing_codes -= db.get_stored_nav_scheme_codes(date)
+        if missing_codes:
+            missing_scheme_codes = sorted(map(int, missing_codes))
+            db.update_missing_nav_scheme_codes(date_str, missing_scheme_codes)
+            print(f"{date_str}: NAVs missing for schemes {missing_scheme_codes}. Will retry this date.")
+        else:
+            db.clear_pending_nav_date(date_str)
 
     if verbose:
         print(f"Done processing date: {date_str}")
@@ -159,6 +162,7 @@ def run_once(verbose: bool = True, delete_last_2_days: bool = False) -> Optional
     retry_dates = [
         date_str for date_str in db.get_pending_nav_dates(yesterday.strftime("%Y-%m-%d"))
         if date_str < start_date.strftime("%Y-%m-%d")
+        and datetime.fromisoformat(date_str).weekday() < 5
     ]
     total_results = []
     for date_str in retry_dates:

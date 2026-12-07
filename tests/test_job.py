@@ -68,7 +68,9 @@ class CleanupTests(unittest.TestCase):
 
     def test_retries_pending_dates_while_processing_new_dates(self):
         self.db.get_latest_date_from_daily_movement.return_value = datetime(2026, 11, 8)
-        self.db.get_pending_nav_dates.return_value = ["2026-11-06", "2026-11-09"]
+        self.db.get_pending_nav_dates.return_value = [
+            "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09"
+        ]
         with patch.object(job, "_process_single_date") as retry:
             retry.return_value = {"date": "2026-11-06", "result": {"nUpserted": 1}}
             result = job.run_once(verbose=False)
@@ -100,6 +102,32 @@ class CleanupTests(unittest.TestCase):
 
 
 class PendingNAVTests(unittest.TestCase):
+    def test_weekend_nav_is_stored_without_queuing_missing_schemes(self):
+        feed = (
+            "Scheme Code;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;"
+            "Scheme Name;Net Asset Value;Repurchase Price;Sale Price;Date\n"
+            "101;;;First;10;;;07-Nov-2026\n"
+            "101;;;First;11;;;08-Nov-2026\n"
+        )
+        for date_str in ("2026-11-07", "2026-11-08"):
+            with (
+                self.subTest(date=date_str),
+                patch.object(job.Config, "from_env"),
+                patch.object(job, "DB") as database,
+                patch.object(job, "fetch_nav_text", return_value=feed),
+            ):
+                db = database.return_value
+                db.get_active_schemes.return_value = [
+                    {"categoryCode": 101, "activeUnits": 5},
+                    {"categoryCode": 102, "activeUnits": 8},
+                ]
+
+                job.run_once_for_date(date_str, verbose=False)
+
+                db.bulk_upsert_daily_movement.assert_called_once()
+                db.mark_nav_date_pending.assert_not_called()
+                db.update_missing_nav_scheme_codes.assert_not_called()
+
     def test_later_feed_fills_gap_using_previously_stored_navs(self):
         header = (
             "Scheme Code;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;"
