@@ -43,7 +43,7 @@ class DB:
 
     def mark_nav_date_pending(self, date_str: str) -> None:
         self.db_mutual["pending_nav_dates"].update_one(
-            {"_id": date_str}, {"$setOnInsert": {"_id": date_str}}, upsert=True
+            {"_id": date_str}, {"$set": {"nav_date": datetime.fromisoformat(date_str)}}, upsert=True
         )
 
     def clear_pending_nav_date(self, date_str: str) -> None:
