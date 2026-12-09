@@ -1,6 +1,10 @@
 from __future__ import annotations
+import logging
 import pandas as pd
 from typing import List, Dict, Any
+
+
+logger = logging.getLogger(__name__)
 
 
 def _prepare_dataframes(nav_df: pd.DataFrame, active_schemes: List[Dict[str, Any]]) -> tuple:
@@ -17,7 +21,7 @@ def _safe_float_conversion(val, row, col):
     try:
         return float(str(val).replace(",", "").strip())
     except Exception as e:
-        print(f"[DEBUG] Could not convert {col}='{val}' for row {row.name}: {e}")
+        logger.debug("Could not convert %s=%r for row %s: %s", col, val, row.name, e)
         return None
 
 
@@ -36,11 +40,12 @@ def _add_value_column(merged: pd.DataFrame) -> pd.DataFrame:
     merged["value"] = None
     if "Active Units" in merged.columns and "nav" in merged.columns:
         merged["value"] = merged.apply(_calculate_value, axis=1)
-        nan_mask = merged["value"].isna()
-        if nan_mask.any():
-            print("[DEBUG] Rows with NaN/None value after conversion:")
-            debug_df = merged.loc[nan_mask, [c for c in ["Scheme Code", "Scheme Name", "Active Units", "nav"] if c in merged.columns]]
-            print(debug_df.to_string(index=False))
+        if logger.isEnabledFor(logging.DEBUG):
+            nan_mask = merged["value"].isna()
+            if nan_mask.any():
+                debug_cols = ["Scheme Code", "Scheme Name", "Active Units", "nav"]
+                debug_df = merged.loc[nan_mask, [col for col in debug_cols if col in merged.columns]]
+                logger.debug("Rows with NaN/None value after conversion:\n%s", debug_df.to_string(index=False))
     return merged
 
 
@@ -110,16 +115,16 @@ def _convert_date_field(r):
     d = r.get("Date")
     if pd.isna(d):
         r["Date"] = None
-        print(f"[DEBUG] 'Date' is NaN, setting to None for record: {r}")
+        logger.debug("Date is NaN, setting to None for record: %s", r)
     elif not isinstance(d, datetime.datetime) and hasattr(d, 'to_pydatetime'):
         try:
             r["Date"] = d.to_pydatetime()
         except Exception:
             r["Date"] = None
-            print(f"[DEBUG] Could not convert 'Date'='{d}' for record: {r}")
+            logger.debug("Could not convert Date=%r for record: %s", d, r)
     elif not isinstance(d, datetime.datetime):
         r["Date"] = None
-        print(f"[DEBUG] 'Date' is not datetime, setting to None for record: {r}")
+        logger.debug("Date is not datetime, setting to None for record: %s", r)
 
 
 def _clean_record_fields(r):
@@ -132,8 +137,8 @@ def _clean_record_fields(r):
 
 def to_daily_movement_docs(df: pd.DataFrame) -> List[Dict[str, Any]]:
     """Convert DataFrame to MongoDB documents"""
-    print("[DEBUG] Converting DataFrame to daily movement documents")
-    print(df.head(1).to_string(index=False))
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("Converting DataFrame to daily movement documents. First row:\n%s", df.head(1).to_string(index=False))
     
     records = df.to_dict(orient="records")
     

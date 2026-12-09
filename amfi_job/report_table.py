@@ -1,4 +1,5 @@
 from __future__ import annotations
+import sys
 import pandas as pd
 from pathlib import Path
 from .config import Config
@@ -13,7 +14,7 @@ def fetch_table():
     # Get the latest 7 unique dates (from nested Date)
     docs = list(coll.find({"Date": {"$gte": min_date}}, {"_id": 0, "Scheme Code": 1, "Scheme Name": 1, "Date": 1, "value": 1}).sort("Date", -1))
     if not docs:
-        print("No data found.")
+        sys.stdout.write("No data found.\n")
         return
     df = pd.DataFrame(docs)
 
@@ -192,10 +193,13 @@ def fetch_table():
         from tabulate import tabulate
         # Set column alignment - left for scheme names, right for all values
         colalign = ["left"] + ["right"] * len(display.columns)  # First column (index) left, rest right
-        print(tabulate(display, headers="keys", tablefmt="fancy_grid", showindex=True, 
-                      numalign="right", stralign="right", colalign=colalign))
+        table = tabulate(
+            display, headers="keys", tablefmt="fancy_grid", showindex=True,
+            numalign="right", stralign="right", colalign=colalign,
+        )
     except ImportError:
-        print(display.to_string())
+        table = display.to_string()
+    sys.stdout.write(table + "\n")
 
 if __name__ == "__main__":
     fetch_table()

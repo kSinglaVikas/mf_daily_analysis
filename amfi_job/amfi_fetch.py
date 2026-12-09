@@ -1,6 +1,11 @@
+import logging
 from time import sleep
 import requests
 from .config import Config
+
+
+logger = logging.getLogger(__name__)
+
 
 class DataNotAvailableError(Exception):
     """Raised when data is not available for a specific date (404 error)"""
@@ -9,11 +14,11 @@ class DataNotAvailableError(Exception):
 # Retry for 3 times with 2 minutes delay, but handle 404 specially
 def fetch_nav_text(cfg: Config):
     for attempt in range(3):
-        print(f"[DEBUG] Attempt {attempt + 1}...")
+        logger.debug("Fetching AMFI NAV data (attempt %d)", attempt + 1)
         try:
             resp = requests.get(cfg.amfi_nav_url, timeout=120)
             if resp.status_code == 404:
-                print(f"[INFO] No data available for this date (404 error). Skipping...")
+                logger.info("No AMFI NAV data available for this date (HTTP 404)")
                 raise DataNotAvailableError("No data available for this date")
             resp.raise_for_status()
             return resp.text  # Return text content for TXT file
@@ -21,8 +26,8 @@ def fetch_nav_text(cfg: Config):
             # Don't retry for 404 errors, just re-raise
             raise
         except requests.RequestException as e:
-            print(f"[ERROR] Attempt {attempt + 1} failed: {e}")
             if attempt < 2:  # Don't sleep after the last attempt
-                print("[DEBUG] Retrying in 1 minute...")
+                logger.warning("AMFI NAV fetch attempt %d failed: %s. Retrying in 1 minute.", attempt + 1, e)
                 sleep(60)  # Wait for 1 minute before retrying
-    raise RuntimeError("Failed to fetch NAV text after 3 attempts")
+            else:
+                raise RuntimeError("Failed to fetch NAV text after 3 attempts") from e
